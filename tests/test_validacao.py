@@ -18,7 +18,7 @@ def viagem(**por_linha):
                 previsto=["23:45:00", "00:15:00", "02:00:00", "02:10:00"],
                 real=["23:50:00", "00:14:10", "02:05:00", "02:10:30"],
                 atraso_min=[5.0, 0.0, 5.0, 0.0], anomalia=[None] * 4, causa=[None] * 4,
-                responsabilidade=[None] * 4, tp_re=["SEX/CMRL"] * 4, ligacao=["X"] * 4, Validada=["Não"] * 4)
+                responsabilidade=[None] * 4, tp_re=["SEX/CMRL"] * 4, ocupacao=[0, 80, 80, 0], ligacao=["X"] * 4, Validada=["Não"] * 4)
     base.update(por_linha)
     return pd.DataFrame(base)
 
@@ -40,9 +40,12 @@ C4 = ["CANCELADA"] * 4
           anomalia=[None, "ATRASO PARTIDA", None, None], causa=[None, "AVARIA", None, None],
           responsabilidade=[None, "CARGA", None, None]), V.VALIDAR),
     (dict(real=[None] * 4, atraso_min=[None] * 4, anomalia=C4), V.COMPLETAR),
-    (dict(real=[None] * 4, atraso_min=[None] * 4, anomalia=C4, causa=["SUSPENSA"] * 4,
+    (dict(real=[None] * 4, atraso_min=[None] * 4, ocupacao=[None] * 4, anomalia=C4, causa=["SUSPENSA"] * 4,
           responsabilidade=["OIR"] * 4), V.VALIDAR),
     (dict(real=["23:50:00", "00:14:10", "00:05:00", "02:10:30"], atraso_min=[5.0, 0.0, 0.0, 0.0]), V.REVER),
+    (dict(ocupacao=[0, None, 80, 0]), V.COMPLETAR),
+    ({"ocupacao": [0, None, None, 0], "Atrelado": ["C1"] * 4, "Ocupação Atrelado": [0, 30, 30, 0]}, V.VALIDAR),
+    ({"ocupacao": [0, 50, 50, 0], "Atrelado": ["C1"] * 4, "Ocupação Atrelado": [0, None, 30, 0]}, V.COMPLETAR),
     (dict(real=["20:00:00", "00:14:10", "02:05:00", "02:10:30"], atraso_min=[0.0, 0.0, 5.0, 0.0]), V.REVER),
 ])
 def test_decisao(campos, esperado):

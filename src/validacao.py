@@ -5,6 +5,7 @@ Uma viagem só é validável se não faltar nada nem houver nada de estranho:
   * todas as linhas têm hora real ou estão canceladas;
   * cada atraso de 10 min ou mais tem anomalia;
   * cada anomalia, cancelamentos incluídos, tem causa e responsabilidade;
+  * as linhas realizadas têm ocupação (ver _sem_ocupacao);
   * as horas são coerentes (ver _alertas).
 """
 from __future__ import annotations
@@ -65,6 +66,18 @@ def _alertas(linhas: list[dict]) -> list[str]:
     return out
 
 
+def _sem_ocupacao(l: dict) -> bool:
+    """O Drivian recusa validar linhas sem ocupação do veículo nem do reboque.
+
+    Com reboque basta a do reboque. As linhas canceladas não precisam.
+    """
+    if str(l.get("anomalia") or "").strip() == CANCELADA:
+        return False
+    if not _vazio(l.get("Atrelado")):
+        return _vazio(l.get("Ocupação Atrelado"))
+    return _vazio(l.get("ocupacao")) and _vazio(l.get("Ocupação Atrelado"))
+
+
 def classificar(linhas: list[dict]) -> tuple[str, str]:
     """(decisão, motivo) para as linhas de uma viagem."""
     cancelada = [str(l.get("anomalia") or "").strip() == CANCELADA for l in linhas]
@@ -78,6 +91,8 @@ def classificar(linhas: list[dict]) -> tuple[str, str]:
     if any(_vazio(l.get("anomalia")) and r and (calcular_atraso(l.get("previsto"), l["real"]) or 0) >= LIMIAR_ANOMALIA
            for l, r in zip(linhas, com_real)):
         return COMPLETAR, f"Atraso de {LIMIAR_ANOMALIA} min ou mais sem anomalia"
+    if any(_sem_ocupacao(l) for l in linhas):
+        return COMPLETAR, "Falta a ocupação"
     alertas = _alertas(linhas)
     if alertas:
         return REVER, "; ".join(alertas)
