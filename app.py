@@ -27,6 +27,7 @@ from src.parser import parse_network_xlsm, parse_execution_file, parse_alteracao
 from src.network import build_dependency_graph, get_downstream, get_upstream
 from src.delays import calculate_cascade, get_initial_delays
 from src.periodicidade import parse_periodicidade as _parse_periodicidade
+from src import drivian as _drivian
 from src.regioes import e_sul
 from src.verificacao import (
     anomalias_para_xlsx, ler_horario_centros, verificar_planeamento,
@@ -2755,26 +2756,6 @@ def tab_ocupacao_grupagem():
 # TAB 6 — Gerar Pauta Drivian
 # ═══════════════════════════════════════════════════════════════════════════════
 
-_DRIVIAN_COLS = [
-    "Carreira", "Trajeto", "Ponto", "Ligação", "Viatura", "Ocupação",
-    "Rede", "C/P", "Dia", "Previsto", "Real", "Atrelado", "Ocupação Atrelados",
-    "Atraso", "Anomalia", "Causa", "Responsabilidade", "Designação Paragem",
-    "TP/RE", "Ordem", "Real APL", "Real Telemetria", "Obs.", "Transportador",
-    "Volume", "Disp/Conc", "início - intermédia", "mesmo dia - passa dia",
-    "data de início", "Sub Rede",
-]
-
-_HUB_KEYWORDS = [
-    "marl", "co s ", "co n ", "co pal", "co ben", "co ev", "co alg",
-    "cpl-s", "cpl-n", "cdp", "cpls", "cpln",
-]
-
-
-def _is_hub(name: str) -> bool:
-    low = (name or "").lower()
-    return any(k in low for k in _HUB_KEYWORDS)
-
-
 def _extract_volume(veiculo: str) -> Optional[int]:
     """'23m3' → 23,  '45 M3' → 45, None if unparseable."""
     if not veiculo:
@@ -2782,160 +2763,6 @@ def _extract_volume(veiculo: str) -> Optional[int]:
     import re as _re
     m = _re.search(r"(\d+)", str(veiculo))
     return int(m.group(1)) if m else None
-
-
-def _minutes_to_time_date(
-    minutes: int, base_date: datetime.date
-) -> tuple[datetime.time, datetime.date]:
-    extra_days = minutes // 1440
-    mins_in_day = minutes % 1440
-    t = datetime.time(mins_in_day // 60, mins_in_day % 60)
-    d = base_date + datetime.timedelta(days=extra_days)
-    return t, d
-
-
-def _route_to_drivian_rows(
-    route: dict,
-    base_date: datetime.date,
-    disp_conc_override: str = "",
-    sub_rede_override: str = "",
-) -> list[dict]:
-    """Convert one route dict to a list of Drivian import rows."""
-    car       = route["carreira"]
-    desig     = route.get("designacao") or ""
-    rede      = route.get("rede") or ""
-    regiao    = route.get("regiao") or ""
-    transp    = route.get("transportador") or ""
-    veiculo   = route.get("veiculo") or ""
-    stops     = route.get("stops", [])
-
-    if not stops:
-        return []
-
-    vol = _extract_volume(veiculo)
-
-    # Re-apply overnight monotonicity fix to ALL stops (including first stop,
-    # which _fix_overnight skips).  We work on copies to avoid mutating cache.
-    fixed_times: list[tuple[Optional[int], Optional[int]]] = []
-    last_t = 0
-    for stop in stops:
-        hpc = stop.get("hpc")
-        hpp = stop.get("hpp")
-        if hpc is not None and hpc < last_t - 30:
-            hpc += 1440
-        if hpc is not None:
-            last_t = hpc
-        if hpp is not None and hpp < last_t - 30:
-            hpp += 1440
-        if hpp is not None:
-            last_t = hpp
-        fixed_times.append((hpc, hpp))
-
-    # Disp/Conc heuristic: last stop = hub → collecting (Concentração)
-    destino = route.get("destino") or (stops[-1].get("paragem") or "")
-    origem  = route.get("origem")  or (stops[0].get("paragem")  or "")
-    if disp_conc_override:
-        disp_conc = disp_conc_override
-    elif _is_hub(destino) and not _is_hub(origem):
-        disp_conc = "Concentração/Asc"
-    elif _is_hub(origem) and not _is_hub(destino):
-        disp_conc = "Dispersão/Desc"
-    else:
-        disp_conc = "Concentração/Asc"
-
-    # Sub Rede
-    sub_rede = sub_rede_override or (f"{rede} Exp" if rede else "")
-
-    # Determine whether route crosses midnight (passes day)
-    all_minutes = [v for pair in fixed_times for v in pair if v is not None]
-    passa_dia = any(m >= 1440 for m in all_minutes)
-    mesmo_dia_label = "passa dia" if passa_dia else "mesmo dia"
-
-    base_dt = datetime.datetime.combine(base_date, datetime.time(0, 0))
-
-    rows: list[dict] = []
-    ordem = 1
-    first_row = True
-
-    for stop, (hpc, hpp) in zip(stops, fixed_times):
-        paragem = stop.get("paragem") or ""
-
-        ini_label = "início" if first_row else "intermédia"
-
-        for cp, minutes in [("C", hpc), ("P", hpp)]:
-            if minutes is None:
-                continue
-
-            t, d = _minutes_to_time_date(minutes, base_date)
-
-            rows.append({
-                "Carreira":              car,
-                "Trajeto":               1,
-                "Ponto":                 None,
-                "Ligação":               desig,
-                "Viatura":               veiculo or None,
-                "Ocupação":              None,
-                "Rede":                  rede,
-                "C/P":                   cp,
-                "Dia":                   datetime.datetime.combine(d, datetime.time(0, 0)),
-                "Previsto":              t,
-                "Real":                  None,
-                "Atrelado":              None,
-                "Ocupação Atrelados":    None,
-                "Atraso":                None,
-                "Anomalia":              None,
-                "Causa":                 None,
-                "Responsabilidade":      None,
-                "Designação Paragem":    paragem,
-                "TP/RE":                 regiao,
-                "Ordem":                 ordem,
-                "Real APL":              None,
-                "Real Telemetria":       None,
-                "Obs.":                  None,
-                "Transportador":         transp,
-                "Volume":                vol,
-                "Disp/Conc":             disp_conc,
-                "início - intermédia":   ini_label,
-                "mesmo dia - passa dia": mesmo_dia_label,
-                "data de início":        base_dt,
-                "Sub Rede":              sub_rede,
-            })
-            ordem += 1
-            ini_label = "intermédia"
-            first_row = False
-
-    return rows
-
-
-def _build_drivian_xlsx(rows: list[dict]) -> bytes:
-    """Serialise Drivian rows to an .xlsx bytes buffer."""
-    import openpyxl as _opx
-    from openpyxl.styles import Font, PatternFill, Alignment
-    from openpyxl.utils import get_column_letter
-
-    wb = _opx.Workbook()
-    ws = wb.active
-    ws.title = "Sheet1"
-
-    # Header row
-    for col_idx, col_name in enumerate(_DRIVIAN_COLS, start=1):
-        cell = ws.cell(row=1, column=col_idx, value=col_name)
-        cell.font = Font(bold=True)
-        cell.fill = PatternFill("solid", fgColor="DDEBF7")
-
-    # Data rows
-    for row_idx, row in enumerate(rows, start=2):
-        for col_idx, col_name in enumerate(_DRIVIAN_COLS, start=1):
-            val = row.get(col_name)
-            ws.cell(row=row_idx, column=col_idx, value=val)
-
-    # Auto-width (rough)
-    for col_idx, col_name in enumerate(_DRIVIAN_COLS, start=1):
-        ws.column_dimensions[get_column_letter(col_idx)].width = max(12, len(col_name) + 2)
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
 
 
 def _parse_drivian_file(uploaded) -> pd.DataFrame:
@@ -3120,9 +2947,16 @@ def _drivian_filter_controls(routes, key_prefix: str):
             placeholder="ex: R3 Exp Clientes",
         )
 
+    col_sul, col_dia = st.columns(2)
+    so_sul = col_sul.checkbox("Só ligações do Sul", value=True, key=f"{key_prefix}_sul")
+    so_dia = col_dia.checkbox("Só carreiras que circulam nesse dia", value=True, key=f"{key_prefix}_dia",
+                              help="Pela periodicidade. Não conhece feriados.")
+
     filtered = [
         r for r in routes
-        if (not sel_rede or r.get("rede", "") in sel_rede)
+        if (not so_sul or e_sul(r.get("regiao")))
+        and (not so_dia or _drivian.circula_em(r, pauta_date))
+        and (not sel_rede or r.get("rede", "") in sel_rede)
         and (not sel_reg or r.get("regiao", "") in sel_reg)
         and (sel_tr == "(todos)" or r.get("transportador", "") == sel_tr)
     ]
@@ -3150,21 +2984,21 @@ def tab_gerar_pauta_drivian():
     with st.expander("👁️ Pré-visualizar primeiras 5 carreiras", expanded=False):
         preview_rows: list[dict] = []
         for r in filtered[:5]:
-            preview_rows += _route_to_drivian_rows(r, pauta_date, dc, sub_rede)
+            preview_rows += _drivian.gerar_registos(r, pauta_date, dc, sub_rede)
         if preview_rows:
-            st.dataframe(pd.DataFrame(preview_rows)[_DRIVIAN_COLS[:15]], hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(preview_rows)[_drivian.COLUNAS[:15]], hide_index=True, use_container_width=True)
 
     if st.button("⚙️ Gerar ficheiro Drivian", type="primary", key="btn_gen_drivian"):
         with st.spinner("A gerar…"):
             all_rows: list[dict] = []
             for r in filtered:
-                all_rows += _route_to_drivian_rows(r, pauta_date, dc, sub_rede)
+                all_rows += _drivian.gerar_registos(r, pauta_date, dc, sub_rede)
 
         if not all_rows:
             st.warning("Nenhuma linha gerada.")
             return
 
-        xlsx_bytes = _build_drivian_xlsx(all_rows)
+        xlsx_bytes = _drivian.para_xlsx(all_rows)
         fname = f"Pauta_Drivian_{pauta_date.strftime('%Y%m%d')}.xlsx"
         st.success(f"✅ {len(all_rows)} linhas · {len(filtered)} carreira(s)")
         st.download_button(
@@ -3174,139 +3008,6 @@ def tab_gerar_pauta_drivian():
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="btn_download_drivian",
         )
-
-
-def _build_exec_lookup(exec_df: pd.DataFrame) -> dict:
-    """Build lookup dict from execution data: (carreira, cp, dia_date, ordem) → row dict.
-
-    Also builds a secondary key without Ordem for cases where order differs:
-    (carreira, cp, dia_date, paragem) → row dict.
-    """
-    lookup_by_ordem: dict = {}
-    lookup_by_paragem: dict = {}
-
-    def _to_date(v):
-        if v is None:
-            return None
-        if hasattr(v, "date"):
-            return v.date()
-        if isinstance(v, str):
-            try:
-                return pd.to_datetime(v).date()
-            except Exception:
-                return None
-        return None
-
-    for _, row in exec_df.iterrows():
-        try:
-            car = int(float(str(row.get("carreira") or "")))
-        except (ValueError, TypeError):
-            continue
-        cp  = str(row.get("cp") or "").strip().upper()
-        dia = _to_date(row.get("dia"))
-        if not cp or dia is None:
-            continue
-
-        try:
-            ordem = int(float(str(row.get("ordem") or "")))
-        except (ValueError, TypeError):
-            ordem = None
-
-        paragem = str(row.get("designacao_paragem") or "").strip().lower()
-
-        row_dict = row.to_dict()
-        if ordem is not None:
-            lookup_by_ordem[(car, cp, dia, ordem)] = row_dict
-        if paragem:
-            lookup_by_paragem[(car, cp, dia, paragem)] = row_dict
-
-    return {"by_ordem": lookup_by_ordem, "by_paragem": lookup_by_paragem}
-
-
-def _fill_drivian_from_exec(drv_df: pd.DataFrame, lookup: dict) -> tuple[pd.DataFrame, dict]:
-    """Fill empty execution fields in Drivian df from exec lookup.
-
-    Returns (filled_df, stats dict).
-    """
-    import datetime as _dt
-
-    by_ordem   = lookup["by_ordem"]
-    by_paragem = lookup["by_paragem"]
-
-    # Fields to fill: (drivian_col, exec_col)
-    FILL_MAP = [
-        ("Real",             "real"),
-        ("Viatura",          "viatura"),
-        ("Ocupação",         "ocupacao"),
-        ("Atraso",           "atraso_min"),
-        ("Anomalia",         "anomalia"),
-        ("Causa",            "causa"),
-        ("Responsabilidade", "responsabilidade"),
-        ("Real APL",         "real_apl"),
-        ("Real Telemetria",  "real_telemetria"),
-        ("Obs.",             "obs"),
-    ]
-
-    df = drv_df.copy()
-    stats = {dc: {"filled": 0, "already": 0, "not_found": 0} for dc, _ in FILL_MAP}
-
-    def _to_date(v):
-        if v is None:
-            return None
-        if hasattr(v, "date"):
-            return v.date()
-        if isinstance(v, (str,)):
-            try:
-                return pd.to_datetime(v).date()
-            except Exception:
-                return None
-        return None
-
-    for idx, row in df.iterrows():
-        try:
-            car = int(float(str(row.get("Carreira") or "")))
-        except (ValueError, TypeError):
-            continue
-
-        cp     = str(row.get("C/P") or "").strip().upper()
-        dia    = _to_date(row.get("Dia"))
-        paragem = str(row.get("Designação Paragem") or "").strip().lower()
-
-        try:
-            ordem = int(float(str(row.get("Ordem") or "")))
-        except (ValueError, TypeError):
-            ordem = None
-
-        # Look up exec row
-        exec_row = None
-        if ordem is not None and dia is not None:
-            exec_row = by_ordem.get((car, cp, dia, ordem))
-        if exec_row is None and dia is not None and paragem:
-            exec_row = by_paragem.get((car, cp, dia, paragem))
-
-        for drv_col, exec_col in FILL_MAP:
-            if drv_col not in df.columns:
-                continue
-            current = row.get(drv_col)
-            is_empty = current is None or (isinstance(current, float) and pd.isna(current)) or str(current).strip() == ""
-
-            if not is_empty:
-                stats[drv_col]["already"] += 1
-                continue
-
-            if exec_row is None:
-                stats[drv_col]["not_found"] += 1
-                continue
-
-            val = exec_row.get(exec_col)
-            is_val_empty = val is None or (isinstance(val, float) and pd.isna(val))
-            if not is_val_empty:
-                df.at[idx, drv_col] = val
-                stats[drv_col]["filled"] += 1
-            else:
-                stats[drv_col]["not_found"] += 1
-
-    return df, stats
 
 
 def tab_correcoes_drivian():
@@ -3391,101 +3092,36 @@ def tab_correcoes_drivian():
     col_m2.metric("Carreiras no ficheiro", n_cars_drv)
     col_m3.metric("Registos de execução", len(exec_rows))
 
-    # ── Fields to fill selection ──────────────────────────────────────────────
-    st.markdown("### 3. Campos a preencher")
-    FILL_FIELDS = ["Real", "Viatura", "Ocupação", "Atraso", "Anomalia", "Causa", "Responsabilidade", "Real APL", "Real Telemetria", "Obs."]
-    sel_fields = st.multiselect(
-        "Campos a preencher",
-        FILL_FIELDS,
-        default=["Real", "Viatura", "Ocupação", "Atraso", "Anomalia", "Causa", "Responsabilidade"],
-        key="corr_fields",
-    )
+    # ── Cruzamento por viagem completa ────────────────────────────────────────
+    st.markdown("### 3. Resultado do preenchimento")
+    with st.spinner("A cruzar viagens…"):
+        registos, pendentes = _drivian.preencher(
+            drv_df.to_dict("records"), _drivian.Execucao(exec_rows))
 
-    # ── Preview of what can be matched ───────────────────────────────────────
-    with st.spinner("A construir índice de cruzamento…"):
-        lookup = _build_exec_lookup(exec_rows)
+    st.dataframe(pd.DataFrame([{
+        "Campo": campo,
+        "Já tinham valor": int(antes),
+        "Preenchidos agora": int(depois - antes),
+    } for campo in ("Real", "Atraso", "Anomalia", "Causa", "Responsabilidade", "Viatura", "Ocupação")
+        for antes, depois in [(
+            drv_df[campo].notna().sum() if campo in drv_df.columns else 0,
+            pd.Series([r.get(campo) for r in registos], dtype=object).notna().sum(),
+        )]]), hide_index=True, use_container_width=True)
 
-    n_by_ordem   = len(lookup["by_ordem"])
-    n_by_paragem = len(lookup["by_paragem"])
-    st.caption(f"Índice de cruzamento: {n_by_ordem} chaves por (Carreira+C/P+Dia+Ordem) · {n_by_paragem} por (Carreira+C/P+Dia+Paragem)")
-
-    # ── Fill & stats ──────────────────────────────────────────────────────────
-    st.markdown("### 4. Resultado do preenchimento")
-
-    with st.spinner("A preencher campos…"):
-        filled_df, stats = _fill_drivian_from_exec(drv_df, lookup)
-
-    # Summary table
-    summary_rows = []
-    for field in sel_fields:
-        if field in stats:
-            s = stats[field]
-            total = s["filled"] + s["already"] + s["not_found"]
-            summary_rows.append({
-                "Campo":          field,
-                "✅ Preenchidos":  s["filled"],
-                "🔵 Já tinham valor": s["already"],
-                "❌ Não encontrado": s["not_found"],
-                "Total linhas":   total,
-            })
-
-    if summary_rows:
-        st.dataframe(pd.DataFrame(summary_rows), hide_index=True, use_container_width=True)
-
-    total_filled = sum(stats.get(f, {}).get("filled", 0) for f in sel_fields)
-    total_missing = sum(stats.get(f, {}).get("not_found", 0) for f in sel_fields)
-
-    if total_filled == 0:
-        st.warning(
-            "Nenhum campo foi preenchido. Verifique se as pautas têm a mesma data e carreiras que o ficheiro Drivian, "
-            "e se os campos Ordem/Paragem coincidem."
+    if pendentes:
+        st.warning(f"{len(pendentes)} célula(s) por preencher à mão, a amarelo e na folha 'Pendentes'.")
+        st.dataframe(
+            pd.DataFrame(pendentes).groupby(["coluna", "motivo"]).size().reset_index(name="N.º"),
+            hide_index=True, use_container_width=True,
         )
     else:
-        st.success(f"✅ **{total_filled}** preenchimentos realizados em {len(sel_fields)} campo(s).")
-    if total_missing > 0:
-        st.info(f"ℹ️ {total_missing} campo(s) sem correspondência nas pautas (linha pode não existir nas pautas).")
+        st.success("Sem pendentes.")
 
-    # Detailed view of rows still missing
-    EXEC_COL_MAP_INV = {
-        "Real": "real", "Viatura": "viatura", "Ocupação": "ocupacao",
-        "Atraso": "atraso_min", "Anomalia": "anomalia",
-        "Causa": "causa", "Responsabilidade": "responsabilidade",
-    }
-    missing_mask = pd.Series([False] * len(filled_df), index=filled_df.index)
-    for field in sel_fields:
-        if field in filled_df.columns:
-            col_mask = filled_df[field].isna() | (filled_df[field].astype(str).str.strip() == "")
-            missing_mask = missing_mask | col_mask
-
-    n_missing_rows = missing_mask.sum()
-    if n_missing_rows > 0:
-        with st.expander(f"🔍 Ver {n_missing_rows} linhas com campos ainda em falta"):
-            show_cols = ["Carreira", "C/P", "Dia", "Ordem", "Designação Paragem"] + [f for f in sel_fields if f in filled_df.columns]
-            st.dataframe(
-                filled_df[missing_mask][[c for c in show_cols if c in filled_df.columns]],
-                hide_index=True,
-                use_container_width=True,
-            )
-
-    # ── Download ──────────────────────────────────────────────────────────────
-    st.markdown("---")
-
-    # Apply field selection: restore None for fields NOT selected
-    out_df = filled_df.copy()
-    for field in FILL_FIELDS:
-        if field not in sel_fields and field in out_df.columns:
-            out_df[field] = drv_df[field]  # revert to original
-
-    xlsx_out = _build_drivian_xlsx([
-        {col: row.get(col) for col in _DRIVIAN_COLS}
-        for _, row in out_df.iterrows()
-    ])
-
-    fname_out = f"Pauta_Drivian_preenchida_{uploaded_drv.name.replace('.xlsx','').replace('.xls','')}.xlsx"
+    nome = uploaded_drv.name.rsplit(".", 1)[0]
     st.download_button(
         label="⬇️ Descarregar ficheiro preenchido",
-        data=xlsx_out,
-        file_name=fname_out,
+        data=_drivian.para_xlsx(registos, pendentes),
+        file_name=f"{nome}_preenchido.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key="btn_dl_filled",
         type="primary",

@@ -93,6 +93,9 @@ def test_enlace_r2_r1_com_passagem_de_semana():
     assert v not in tipos(r2, r1("01:00", "Sáb"))
     assert v in tipos(r2, r1("00:20", "Sáb"))
     assert v in tipos(r2, r1("01:00", "6ª Feira"))
+    # R1 de 6ª que chega à origem às 23:50 e parte já no sábado
+    noite = carreira(1, ("CPL-S", "23:50", "01:00", 0), ("CLD EV", "03:00", "03:10", 140), periodicidade="6ª Feira")
+    assert v not in tipos(r2, noite)
 
 
 def test_horario_centros():

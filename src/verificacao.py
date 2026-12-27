@@ -14,23 +14,19 @@ from __future__ import annotations
 import collections
 import io
 import re
-from typing import Iterator, Optional
+from typing import Optional
 
 import openpyxl
 import pandas as pd
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from src.horas import DIA, absolutos, intervalo, no_dia, trajetos
 from src.parser import _fmt_minutes, _time_to_minutes
 from src.periodicidade import parse_periodicidade
 
-DIA = 1440
 COLUNAS = ["Gravidade", "Grupo", "Verificação", "Carreira", "Designação",
            "Rede", "Região", "Periodicidade", "Paragem", "Detalhe"]
-
-# Um intervalo de horas acima disto é lido como hora a andar para trás, e não
-# como passagem da meia-noite. A maior pausa legítima da rede é 13h50.
-_MAX_INTERVALO = 14 * 60
 
 _ESPANHA = ("villaverde", "coslada", "san fernando", "sevilha", "espanha", "merida",
             "oviedo", "ovd1", "barcelona", "svq", "cacesa", "caceres", "asturias",
@@ -54,30 +50,8 @@ def _espanha(paragem: str) -> bool:
     return any(k in _norm(paragem) for k in _ESPANHA)
 
 
-def _min(v: Optional[int]) -> Optional[int]:
-    return None if v is None else int(v) % DIA
-
-
-def _intervalo(de: int, ate: int) -> int:
-    """Minutos de 'de' até 'ate' no relógio; negativo se a hora anda para trás."""
-    d = (ate - de) % DIA
-    return d - DIA if d > _MAX_INTERVALO else d
-
-
 def _dias(route: dict) -> frozenset[int]:
     return parse_periodicidade(route.get("periodicidade") or "")
-
-
-def _trajetos(stops: list[dict]) -> Iterator[list[dict]]:
-    """Divide as paragens em trajetos (N.ºPar volta a 1)."""
-    atual: list[dict] = []
-    for s in stops:
-        if atual and s.get("n_par") == 1:
-            yield atual
-            atual = []
-        atual.append(s)
-    if atual:
-        yield atual
 
 
 def _linha(route, gravidade, grupo, verificacao, paragem, detalhe) -> dict:
@@ -100,7 +74,7 @@ def _duplicacoes(routes: list[dict]) -> list[dict]:
     por_horario = collections.defaultdict(list)
     for r in routes:
         por_codigo[r["carreira"]].append(r)
-        chave = tuple((_norm(s["paragem"]), _min(s["hpc"]), _min(s["hpp"])) for s in r["stops"])
+        chave = tuple((_norm(s["paragem"]), no_dia(s["hpc"]), no_dia(s["hpp"])) for s in r["stops"])
         por_horario[chave].append(r)
 
     for grupo in por_codigo.values():
@@ -123,7 +97,7 @@ def _duplicacoes(routes: list[dict]) -> list[dict]:
                         f"{outro['periodicidade']}, {outro['transportador']})"))
 
     for r in routes:
-        for trajeto in _trajetos(r["stops"]):
+        for trajeto in trajetos(r["stops"]):
             vistos: dict[str, dict] = {}
             for i, s in enumerate(trajeto):
                 nome = _local(s["paragem"])
@@ -150,14 +124,14 @@ def _horarios(routes: list[dict], vel_max: float, vel_min: float) -> list[dict]:
     for r in routes:
         ant = None
         for i, s in enumerate(r["stops"]):
-            nome, hc, hp = s["paragem"], _min(s["hpc"]), _min(s["hpp"])
+            nome, hc, hp = s["paragem"], no_dia(s["hpc"]), no_dia(s["hpp"])
             if hc is None or hp is None:
                 out.append(_linha(r, "Erro", G, "Hora em falta", nome,
                                   f"Chegada {_fmt_minutes(hc) or '—'}, partida {_fmt_minutes(hp) or '—'}"))
                 ant = None
                 continue
 
-            parado = _intervalo(hc, hp)
+            parado = intervalo(hc, hp)
             if parado < 0:
                 out.append(_linha(r, "Erro", G, "Partida antes da chegada", nome,
                                   f"Chega {_fmt_minutes(hc)}, parte {_fmt_minutes(hp)}"))
@@ -170,8 +144,8 @@ def _horarios(routes: list[dict], vel_max: float, vel_min: float) -> list[dict]:
                 if n0 and n1 and n1 != 1 and n1 != n0 + 1:
                     out.append(_linha(r, "Erro", G, "Paragens fora de ordem", nome,
                                       f"N.ºPar passa de {n0} para {n1}"))
-                hp0 = _min(ant["hpp"])
-                transito = _intervalo(hp0, hc)
+                hp0 = no_dia(ant["hpp"])
+                transito = intervalo(hp0, hc)
                 mesmo_local = _norm(ant["paragem"]) == _norm(nome)
                 if transito < 0:
                     out.append(_linha(r, "Erro", G, "Paragens fora de ordem", nome,
@@ -211,15 +185,15 @@ def _velocidade(r, ant, s, transito, vel_max, vel_min) -> list[dict]:
 
 def _hora_designacao(r: dict) -> list[dict]:
     horas = [int(h) * 60 + int(m) for h, m in _HORA.findall(r.get("designacao") or "")]
-    partidas = [_min(s["hpp"]) for s in r["stops"]]
+    partidas = [no_dia(s["hpp"]) for s in r["stops"]]
     out = []
     for i, h in enumerate(horas):
         # A 1.ª hora é a partida da origem; as seguintes são partidas mais à frente
         if h == partidas[0] or (i > 0 and h in partidas):
             continue
         real = f"partida real {_fmt_minutes(partidas[0])}" if i == 0 else "não há partida a essa hora"
-        extra = next((f"; é a hora de {'partida' if h == _min(s['hpp']) else 'chegada'} em {s['paragem']}"
-                      for s in r["stops"] if h in (_min(s["hpc"]), _min(s["hpp"]))), "")
+        extra = next((f"; é a hora de {'partida' if h == no_dia(s['hpp']) else 'chegada'} em {s['paragem']}"
+                      for s in r["stops"] if h in (no_dia(s["hpc"]), no_dia(s["hpp"]))), "")
         out.append(_linha(r, "Aviso", "Horários", "Hora da designação ≠ partida",
                           r["stops"][0]["paragem"], f"Designação diz {_fmt_minutes(h)}, {real}{extra}"))
     return out
@@ -267,7 +241,7 @@ def _fora_horario(routes: list[dict], centros: dict[str, tuple[int, int]]) -> li
     out = []
     for r in routes:
         for i, s in enumerate(r["stops"]):
-            hc, horario = _min(s["hpc"]), centros.get(_norm(s["paragem"]))
+            hc, horario = no_dia(s["hpc"]), centros.get(_norm(s["paragem"]))
             if i == 0 or hc is None or horario is None:
                 continue
             abre, fecha = horario
@@ -280,23 +254,6 @@ def _fora_horario(routes: list[dict], centros: dict[str, tuple[int, int]]) -> li
     return out
 
 
-def _absolutos(stops: list[dict]) -> list[tuple[Optional[int], Optional[int]]]:
-    """Horas em minutos desde as 00:00 do dia de início (partida da origem)."""
-    out, rel = [], None
-    for s in stops:
-        par = []
-        for h in (_min(s["hpc"]), _min(s["hpp"])):
-            if h is None:
-                par.append(None)
-                continue
-            rel = h if rel is None else rel + _intervalo(rel % DIA, h)
-            par.append(rel)
-        out.append(tuple(par))
-    # O dia de início é o da partida, mesmo que a chegada à origem seja na véspera
-    desvio = (out[0][1] or 0) // DIA * DIA if out else 0
-    return [tuple(None if v is None else v - desvio for v in p) for p in out]
-
-
 def _enlaces(routes: list[dict], margem: int, espera_max: int) -> list[dict]:
     """Concentrações R2 cuja chegada ao centro não apanha a R1 com margem."""
     semana = 7 * DIA
@@ -304,7 +261,7 @@ def _enlaces(routes: list[dict], margem: int, espera_max: int) -> list[dict]:
     for r in routes:
         if not str(r.get("rede")).startswith("R1"):
             continue
-        for s, (_, hp) in list(zip(r["stops"], _absolutos(r["stops"])))[:-1]:
+        for s, (_, hp) in list(zip(r["stops"], absolutos(r["stops"])))[:-1]:
             if hp is not None:
                 for d in _dias(r):
                     partidas[_norm(s["paragem"])].append(((d * DIA + hp) % semana, r["carreira"]))
@@ -314,7 +271,7 @@ def _enlaces(routes: list[dict], margem: int, espera_max: int) -> list[dict]:
         if not str(r.get("rede")).startswith("R2") or "conc" not in _norm(r.get("designacao")):
             continue
         fim = r["stops"][-1]
-        hc = _absolutos(r["stops"])[-1][0]
+        hc = absolutos(r["stops"])[-1][0]
         saidas = partidas.get(_norm(fim["paragem"]))
         if hc is None or not saidas:
             continue
