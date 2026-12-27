@@ -28,6 +28,7 @@ from src.network import build_dependency_graph, get_downstream, get_upstream
 from src.delays import calculate_cascade, get_initial_delays
 from src.periodicidade import parse_periodicidade as _parse_periodicidade
 from src import drivian as _drivian
+from src import validacao as _validacao
 from src.regioes import e_sul
 from src.verificacao import (
     anomalias_para_xlsx, ler_horario_centros, verificar_planeamento,
@@ -3183,13 +3184,55 @@ def tab_verificar_planeamento():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# TAB 8 — Validação automática da execução
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def tab_validacao_automatica():
+    """Tab: viagens por validar que estão completas e sem nada de estranho."""
+    st.header("☑️ Validação automática")
+    st.caption("Separa as viagens por validar em: prontas a validar, a rever e a completar.")
+
+    up = st.file_uploader("Execução (com a coluna 'Validada')", type=["xlsx", "xls", "csv"], key="val_upload")
+    if up is not None and _get_state("val_ficheiro") != up.file_id:
+        with st.spinner("A ler a execução…"):
+            try:
+                _set_state("val_analise", _validacao.analisar(parse_execution_file(up)))
+                _set_state("val_ficheiro", up.file_id)
+            except ValueError as exc:
+                st.error(str(exc))
+                return
+    analise = _get_state("val_analise")
+    if analise is None:
+        st.info("Carregue o ficheiro de execução.")
+        return
+
+    df = _validacao.por_validar(analise)
+    if st.checkbox("Só ligações do Sul", value=True, key="val_sul"):
+        df = df[df["Sul"] == "Sim"]
+    cols = st.columns(4)
+    cols[0].metric("Por validar", len(df))
+    for col, d in zip(cols[1:], (_validacao.VALIDAR, _validacao.REVER, _validacao.COMPLETAR)):
+        col.metric(d, int((df["Decisão"] == d).sum()))
+    st.dataframe(df.groupby(["Decisão", "Motivo"]).size().reset_index(name="Viagens"),
+                 hide_index=True, use_container_width=True)
+    escolha = st.radio("Mostrar", [_validacao.VALIDAR, _validacao.REVER, _validacao.COMPLETAR],
+                       horizontal=True, key="val_ver")
+    st.dataframe(df[df["Decisão"] == escolha], hide_index=True, use_container_width=True)
+    st.download_button(
+        "⬇️ Descarregar listas (.xlsx)", _validacao.para_xlsx(df),
+        file_name="Viagens_para_validar.xlsx", key="btn_download_validacao",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # Main entry point
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def main():
     render_sidebar()
 
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
         "📋 Rede",
         "⏱️ Atrasos",
         "💡 Encadeamento",
@@ -3197,6 +3240,7 @@ def main():
         "📤 Pauta Drivian",
         "🔧 Correções Drivian",
         "✅ Verificar",
+        "☑️ Validação",
     ])
 
     with tab1:
@@ -3206,6 +3250,8 @@ def main():
     # Antes do Encadeamento, que com a rede completa demora a desenhar
     with tab7:
         tab_verificar_planeamento()
+    with tab8:
+        tab_validacao_automatica()
     with tab3:
         tab_sugestoes_encadeamento()
     with tab4:

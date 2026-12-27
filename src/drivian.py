@@ -13,6 +13,7 @@ Regras medidas na execução de dezembro de 2026 (94 930 registos):
 from __future__ import annotations
 
 import datetime
+import functools
 import io
 import re
 from typing import Iterable, Optional
@@ -72,7 +73,11 @@ def _data(v) -> Optional[datetime.date]:
         return v.date()
     if isinstance(v, datetime.date):
         return v
-    s = str(v).strip()
+    return _data_texto(str(v).strip())
+
+
+@functools.lru_cache(maxsize=4096)
+def _data_texto(s: str) -> Optional[datetime.date]:
     d = pd.to_datetime(s, errors="coerce", dayfirst=not re.match(r"^\d{4}-", s))
     return None if pd.isna(d) else d.date()
 
