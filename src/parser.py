@@ -147,6 +147,7 @@ def _parse_horarios_sheet(ws, resumo_dict: dict) -> list[dict]:
                 "transportador": None,
                 "veiculo":       None,
                 "rede":          str(meta.get("rede", "") or "").strip(),
+                "sub_rede":      str(meta.get("rede", "") or "").strip(),
                 "regiao":        str(meta.get("regiao", "") or "").strip(),
                 "origem":        str(meta.get("origem", "") or "").strip(),
                 "destino":       str(meta.get("destino", "") or "").strip(),
@@ -440,6 +441,14 @@ def _parse_format_b(wb) -> list[dict]:
                 routes.extend(_parse_format_b_sheet(wb[sname], sname))
             except Exception as e:
                 logger.warning("Sheet %s error: %s", sname, e)
+
+    # Região e sub-rede só existem no 'Resumo Geral'
+    if _GEN_SUMMARY_SHEET in wb.sheetnames:
+        resumo = _parse_resumo_sheet(wb[_GEN_SUMMARY_SHEET])
+        for r in routes:
+            meta = resumo.get(r["carreira"], {})
+            r["regiao"] = meta.get("regiao", "")
+            r["sub_rede"] = meta.get("rede", "")
     return routes
 
 

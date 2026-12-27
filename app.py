@@ -26,6 +26,10 @@ sys.path.insert(0, os.path.dirname(__file__))
 from src.parser import parse_network_xlsm, parse_execution_file, parse_alteracao_xlsm
 from src.network import build_dependency_graph, get_downstream, get_upstream
 from src.delays import calculate_cascade, get_initial_delays
+from src.periodicidade import parse_periodicidade as _parse_periodicidade
+from src.verificacao import (
+    anomalias_para_xlsx, ler_horario_centros, verificar_planeamento,
+)
 
 # ── logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(level=logging.INFO)
@@ -168,7 +172,7 @@ def _apply_alteracao(current_routes: list[dict], new_routes: list[dict]) -> tupl
         if car in current_by_id:
             existing = current_by_id[car]
             # Preserve network metadata the proposal doesn't carry
-            for field in ("rede", "regiao"):
+            for field in ("rede", "sub_rede", "regiao"):
                 if not r.get(field) and existing.get(field):
                     r[field] = existing[field]
             current_by_id[car] = r
@@ -1950,71 +1954,7 @@ def _fmt_min(minutes: Optional[int]) -> str:
     return f"{h:02d}:{m:02d}"
 
 
-# Weekday numbers: 0=Mon … 4=Fri, 5=Sat, 6=Sun
-_DAY_ABBR: dict[str, int] = {
-    "2a": 0, "2ª": 0, "seg": 0,
-    "3a": 1, "3ª": 1, "ter": 1,
-    "4a": 2, "4ª": 2, "qua": 2,
-    "5a": 3, "5ª": 3, "qui": 3,
-    "6a": 4, "6ª": 4, "sex": 4,
-    "sab": 5, "sáb": 5, "sab.": 5,
-    "dom": 6, "dom.": 6,
-}
-
 _DAY_NAMES = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
-
-
-def _parse_periodicidade(s: str) -> frozenset[int]:
-    """Convert a Portuguese periodicidade string to a frozenset of weekday numbers.
-
-    Unknown / empty strings return all 7 days (conservative: never filter out).
-    """
-    if not s or s.strip() == "":
-        return frozenset(range(7))
-
-    raw = s.strip()
-    # Normalise ordinal indicators → "a", remove "feira/Feira", collapse spaces
-    norm = (
-        raw.lower()
-        .replace("ª", "a")   # feminine ordinal U+00AA
-        .replace("°", "a")   # degree sign U+00B0
-        .replace("º", "a")   # masculine ordinal U+00BA  (e.g. "6º")
-        .replace("feira", "")
-        .replace("  ", " ")
-        .strip()
-    )
-
-    def _tok_to_day(tok: str) -> Optional[int]:
-        t = tok.strip().rstrip(".")
-        return _DAY_ABBR.get(t)
-
-    # Range: "X a Y"
-    if " a " in norm:
-        left, right = norm.split(" a ", 1)
-        start = _tok_to_day(left.strip().split()[-1])
-        end   = _tok_to_day(right.strip().split()[0])
-        if start is not None and end is not None:
-            if end >= start:
-                return frozenset(range(start, end + 1))
-            # Wrap-around (e.g. "Dom a 5ª" = 6,0,1,2,3)
-            return frozenset(range(start, 7)) | frozenset(range(0, end + 1))
-
-    # Enumeration: "X e Y" or "X, Y e Z"
-    if " e " in norm or "," in norm:
-        tokens = norm.replace(",", " ").replace(" e ", " ").split()
-        days = {_tok_to_day(t) for t in tokens}
-        days.discard(None)
-        if days:
-            return frozenset(days)
-
-    # Single token (e.g. "Sáb", "Dom", "2ª Feira")
-    tokens = norm.split()
-    for tok in tokens:
-        d = _tok_to_day(tok)
-        if d is not None:
-            return frozenset({d})
-
-    return frozenset(range(7))  # fallback — don't filter
 
 
 def _dias_label(days: frozenset[int]) -> str:
@@ -3557,25 +3497,83 @@ def tab_correcoes_drivian():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# TAB 7 — Verificar Planeamento
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def tab_verificar_planeamento():
+    """Tab: duplicações, horários incoerentes e dados em falta no planeamento."""
+    st.header("✅ Verificar Planeamento")
+    routes = _get_state("routes")
+    if not routes:
+        st.info("Carregue primeiro o ficheiro de rede no separador **📋 Rede**.")
+        return
+
+    c1, c2, c3 = st.columns(3)
+    margem = c1.number_input("Margem mínima R2 → R1 (min)", 0, 240, 30, 5, key="ver_margem")
+    vmax = c2.number_input("Velocidade máxima (km/h)", 60, 200, 110, 5, key="ver_vmax")
+    vmin = c3.number_input("Velocidade mínima (km/h)", 0, 50, 10, 1, key="ver_vmin")
+    up = st.file_uploader(
+        "Horário dos centros (opcional) — colunas Paragem, Abertura, Fecho",
+        type=["xlsx"], key="ver_horarios",
+    )
+    centros = None
+    if up is not None:
+        try:
+            centros = ler_horario_centros(up)
+        except ValueError as exc:
+            st.error(str(exc))
+
+    df, nao_verificado = verificar_planeamento(
+        routes, horario_centros=centros, margem_enlace=int(margem),
+        vel_max=float(vmax), vel_min=float(vmin),
+    )
+    for msg in nao_verificado:
+        st.warning(f"Não verificado: {msg}")
+    if df.empty:
+        st.success("Sem anomalias.")
+        return
+
+    cols = st.columns(3)
+    for col, grav in zip(cols, ("Erro", "Aviso", "Verificar")):
+        col.metric(grav, int((df["Gravidade"] == grav).sum()))
+    st.dataframe(
+        df.groupby(["Grupo", "Verificação", "Gravidade"]).size().reset_index(name="N.º"),
+        hide_index=True, use_container_width=True,
+    )
+    escolha = st.multiselect("Filtrar verificações", sorted(df["Verificação"].unique()), key="ver_filtro")
+    st.dataframe(df[df["Verificação"].isin(escolha)] if escolha else df,
+                 hide_index=True, use_container_width=True)
+    st.download_button(
+        "⬇️ Descarregar relatório (.xlsx)", anomalias_para_xlsx(df, nao_verificado),
+        file_name="Verificacao_Planeamento.xlsx", key="btn_download_verificacao",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # Main entry point
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def main():
     render_sidebar()
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
         "📋 Rede",
         "⏱️ Atrasos",
         "💡 Encadeamento",
         "✏️ Alterar Carreiras",
         "📤 Pauta Drivian",
         "🔧 Correções Drivian",
+        "✅ Verificar",
     ])
 
     with tab1:
         tab_rede_semanal()
     with tab2:
         tab_impacto_atrasos()
+    # Antes do Encadeamento, que com a rede completa demora a desenhar
+    with tab7:
+        tab_verificar_planeamento()
     with tab3:
         tab_sugestoes_encadeamento()
     with tab4:
