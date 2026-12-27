@@ -27,6 +27,7 @@ from src.parser import parse_network_xlsm, parse_execution_file, parse_alteracao
 from src.network import build_dependency_graph, get_downstream, get_upstream
 from src.delays import calculate_cascade, get_initial_delays
 from src.periodicidade import parse_periodicidade as _parse_periodicidade
+from src.regioes import e_sul
 from src.verificacao import (
     anomalias_para_xlsx, ler_horario_centros, verificar_planeamento,
 )
@@ -44,9 +45,6 @@ st.set_page_config(
 )
 
 # ── constants ─────────────────────────────────────────────────────────────────
-SUL_REGIONS = {"OCS/Sul", "OCS/Évora", "OCS/Palmela", "SEX", "SIB", "OLX",
-               "CO ALG", "CO EV", "CO BEN", "CO PAL", "SCR"}
-
 REDE_COLORS = {"R1": "#2196F3", "R2": "#4CAF50", "R3": "#FF9800", "": "#9E9E9E"}
 
 
@@ -108,7 +106,7 @@ def render_sidebar():
     sul_only = st.sidebar.checkbox(
         "Apenas Sul (OCS/SCR/SEX/…)",
         value=_get_state("sul_only", False),
-        help="Filtra para carreiras das regiões Sul: OCS/Sul, OCS/Évora, OCS/Palmela, SEX, SIB, OLX, CO ALG, CO EV, CO BEN, CO PAL, SCR",
+        help="Filtra para carreiras das regiões Sul: OCS (Lisboa, Sul, Évora, Palmela), SEX, SIB, OLX, CO ALG, CO EV, CO BEN, CO PAL, SCR",
     )
 
     # Rebuild graph if parameters changed
@@ -136,7 +134,7 @@ def render_sidebar():
 def _filter_routes(routes: list[dict], sul_only: bool) -> list[dict]:
     if not sul_only:
         return routes
-    return [r for r in routes if any(s in r.get("regiao", "") for s in SUL_REGIONS)]
+    return [r for r in routes if e_sul(r.get("regiao"))]
 
 
 def _rebuild_graph(routes: list[dict], window: int, sul_only: bool):
@@ -919,11 +917,9 @@ def _build_map_graph_regiao(
 # Metrics helpers
 # ═══════════════════════════════════════════════════════════════════════════════
 
-_SUL_PREFIXES = {"OCS", "SCR", "SEX", "SIB", "OLX", "CO ALG", "CO EV", "CO BEN", "CO PAL"}
-
 def _regiao_label(tp_re: str) -> str:
     prefix = str(tp_re).split("/")[0].strip().upper()
-    if prefix in _SUL_PREFIXES:
+    if e_sul(tp_re):
         return "Sul"
     if prefix.startswith("OCC") or prefix.startswith("CCR") or prefix.startswith("CEX") or prefix in {
         "CO AV", "CO CO", "CO LR", "CO PIN", "CO TN", "CO VS"
