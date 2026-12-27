@@ -11,6 +11,7 @@ from src.regioes import e_sul
 @pytest.mark.parametrize("regiao, sul", [
     ("OCS/Lisboa", True), ("OCS/Évora", True), ("OLX/OLX", True), ("CO PAL/PAL", True),
     ("CO RIO/RIO", True), ("CO PIN/PIN", True), ("SEX/CRIO", True), ("SBC/CMRL", True),
+    ("EIB/CBVT", True), ("EIB/CMER", False),
     ("OCC/Coimbra", False), ("OCN/Porto", False), ("CO MAD/Coslada", False), ("", False), (None, False),
 ])
 def test_e_sul(regiao, sul):

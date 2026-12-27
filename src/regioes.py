@@ -7,5 +7,11 @@ SUL_PREFIXOS = {"OCS", "SCR", "SEX", "SIB", "OLX", "SBC", "CO ALG", "CO EV", "CO
                 "CO PAL", "CO RIO", "CO PIN"}
 
 
+# O CO BENAVENTE conta como Sul, mas na execução vem com o prefixo da Ibéria
+SUL_CODIGOS = {"EIB/CBVT"}
+
+
 def e_sul(regiao) -> bool:
+    if str(regiao or "").strip().upper() in SUL_CODIGOS:
+        return True
     return str(regiao or "").split("/")[0].strip().upper() in SUL_PREFIXOS
