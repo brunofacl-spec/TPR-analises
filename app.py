@@ -107,7 +107,7 @@ def render_sidebar():
     sul_only = st.sidebar.checkbox(
         "Apenas Sul (OCS/SCR/SEX/…)",
         value=_get_state("sul_only", False),
-        help="Filtra para carreiras das regiões Sul: OCS (Lisboa, Sul, Évora, Palmela), SEX, SIB, OLX, CO ALG, CO EV, CO BEN, CO PAL, SCR",
+        help="Filtra para carreiras das regiões Sul: OCS (Lisboa, Sul, Évora, Palmela), SEX, SIB, OLX, CO ALG, CO EV, CO BEN, CO PAL, CO RIO, CO PIN, SCR, SBC",
     )
 
     # Rebuild graph if parameters changed
@@ -923,11 +923,11 @@ def _regiao_label(tp_re: str) -> str:
     if e_sul(tp_re):
         return "Sul"
     if prefix.startswith("OCC") or prefix.startswith("CCR") or prefix.startswith("CEX") or prefix in {
-        "CO AV", "CO CO", "CO LR", "CO PIN", "CO TN", "CO VS"
+        "CO AV", "CO CO", "CO LR", "CO TN", "CO VS"
     }:
         return "Centro"
     if prefix.startswith("OCN") or prefix.startswith("NCR") or prefix.startswith("NEX") or prefix in {
-        "CO BR", "CO RIO"
+        "CO BR"
     }:
         return "Norte"
     if prefix in {"CO MAD", "TPM", "TPA", "CO OVD", "CO SEV"}:
