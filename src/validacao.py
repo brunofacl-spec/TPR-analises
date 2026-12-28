@@ -22,12 +22,12 @@ from openpyxl.utils import get_column_letter
 from src.drivian import (
     CANCELADA, LIMIAR_ANOMALIA, _data, _hora, _vazio, _viagens, calcular_atraso,
 )
-from src.regioes import e_sul
+from src.regioes import centro_que_valida
 
 VALIDAR, REVER, COMPLETAR = "Validar", "Rever", "Completar"
 ADIANTAMENTO_MAX = 180  # min; acima disto a hora real pode ser de outra viagem
-COLUNAS = ["Decisão", "Motivo", "Sul", "Carreira", "Trajeto", "Ligação", "TP/RE", "Transportador",
-           "Início", "Linhas", "Com hora real", "Canceladas", "Atraso máx. (min)", "Fonte", "Validada"]
+COLUNAS = ["Decisão", "Motivo", "Centro que valida", "Carreira", "Trajeto", "Ligação", "TP/RE", "Transportador",
+           "Início", "Linhas", "Com hora real", "Canceladas", "Atraso máx. (min)", "Fonte", "Validada", "Local de fim"]
 
 
 def _instante(l: dict, campo: str) -> Optional[datetime.datetime]:
@@ -125,11 +125,12 @@ def analisar(exec_df: pd.DataFrame) -> pd.DataFrame:
         atrasos = [l["atraso_min"] for l in ls if not _vazio(l.get("atraso_min"))]
         inicio = datetime.datetime.combine(v["data"], v["hora"]) if v["data"] and v["hora"] else None
         out.append([
-            decisao, motivo, "Sim" if e_sul(p.get("tp_re")) else "Não", v["carreira"], v["trajeto"],
+            decisao, motivo, centro_que_valida(ls[-1].get("designacao_paragem")), v["carreira"], v["trajeto"],
             p.get("ligacao"), p.get("tp_re"), p.get("Transportador"), inicio, len(ls),
             sum(not _vazio(l.get("real")) for l in ls),
             sum(str(l.get("anomalia") or "").strip() == CANCELADA for l in ls),
             max(atrasos) if atrasos else None, p.get("Fonte"), p.get("Validada"),
+            ls[-1].get("designacao_paragem"),
         ])
     return pd.DataFrame(out, columns=COLUNAS)
 
@@ -144,9 +145,9 @@ def para_xlsx(df: pd.DataFrame) -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Resumo"
-    ws.append(["Decisão", "Motivo", "Sul", "Restantes", "Total"])
+    ws.append(["Decisão", "Motivo", "Acabam nos centros do Sul", "Restantes", "Total"])
     for (d, m), g in df.groupby(["Decisão", "Motivo"]):
-        sul = int((g["Sul"] == "Sim").sum())
+        sul = int((g["Centro que valida"] != "").sum())
         ws.append([d, m, sul, len(g) - sul, len(g)])
     ws.append(["Total", "", *(f"=SUM({c}2:{c}{ws.max_row})" for c in "CDE")])
     cores = {VALIDAR: "C6EFCE", REVER: "FFE699", COMPLETAR: "F8CBAD"}
@@ -159,10 +160,10 @@ def para_xlsx(df: pd.DataFrame) -> bytes:
             c.number_format = "dd/mm/yyyy hh:mm"
         wf.auto_filter.ref = wf.dimensions
         wf.sheet_properties.tabColor = cor
-    larguras = [40, 7, 14, 9, 55, 12, 16, 17, 8, 14, 11, 17, 14, 10]
+    larguras = [40, 18, 14, 9, 55, 12, 16, 17, 8, 14, 11, 17, 14, 10, 34]
     for f in wb:
         f.freeze_panes = "A2"
-        for i, w in enumerate([14, 44, 10, 12, 10] if f is ws else larguras, start=1):
+        for i, w in enumerate([14, 44, 27, 12, 10] if f is ws else larguras, start=1):
             f.column_dimensions[get_column_letter(i)].width = w
         for c in f[1]:
             c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="DDEBF7")

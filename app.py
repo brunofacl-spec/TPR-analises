@@ -29,7 +29,7 @@ from src.delays import calculate_cascade, get_initial_delays
 from src.periodicidade import parse_periodicidade as _parse_periodicidade
 from src import drivian as _drivian
 from src import validacao as _validacao
-from src.regioes import e_sul
+from src.regioes import e_sul, CENTROS_FIM
 from src.verificacao import (
     anomalias_para_xlsx, ler_horario_centros, verificar_planeamento,
 )
@@ -3207,8 +3207,12 @@ def tab_validacao_automatica():
         return
 
     df = _validacao.por_validar(analise)
-    if st.checkbox("Só ligações do Sul", value=True, key="val_sul"):
-        df = df[df["Sul"] == "Sim"]
+    centros = list(dict.fromkeys(CENTROS_FIM.values()))
+    escolhidos = st.multiselect(
+        "Centros que valida (local onde a viagem acaba)", centros, default=centros, key="val_centros",
+        help="Quem valida é o responsável pelo local de fim, seja qual for o TP/RE. Vazio mostra tudo.")
+    if escolhidos:
+        df = df[df["Centro que valida"].isin(escolhidos)]
     cols = st.columns(4)
     cols[0].metric("Por validar", len(df))
     for col, d in zip(cols[1:], (_validacao.VALIDAR, _validacao.REVER, _validacao.COMPLETAR)):

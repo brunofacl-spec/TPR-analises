@@ -18,7 +18,8 @@ def viagem(**por_linha):
                 previsto=["23:45:00", "00:15:00", "02:00:00", "02:10:00"],
                 real=["23:50:00", "00:14:10", "02:05:00", "02:10:30"],
                 atraso_min=[5.0, 0.0, 5.0, 0.0], anomalia=[None] * 4, causa=[None] * 4,
-                responsabilidade=[None] * 4, tp_re=["SEX/CMRL"] * 4, ocupacao=[0, 80, 80, 0], ligacao=["X"] * 4, Validada=["Não"] * 4)
+                responsabilidade=[None] * 4, tp_re=["SEX/CMRL"] * 4, ocupacao=[0, 80, 80, 0], ligacao=["X"] * 4,
+                designacao_paragem=["CPL-N", "CPL-N", "CPL-S", "CPL-S"], Validada=["Não"] * 4)
     base.update(por_linha)
     return pd.DataFrame(base)
 
@@ -64,3 +65,10 @@ def test_lancada_duas_vezes_e_xlsx():
 def test_sem_coluna_validada():
     with pytest.raises(ValueError):
         V.analisar(viagem().drop(columns="Validada"))
+
+
+def test_valida_o_responsavel_pelo_local_de_fim():
+    r = V.analisar(viagem(tp_re=["NCR/CPLN"] * 4)).iloc[0]
+    assert (r["Centro que valida"], r["Local de fim"]) == ("CPL-S", "CPL-S")
+    r = V.analisar(viagem(designacao_paragem=["CPL-S", "CPL-S", "CPL-N", "CPL-N"])).iloc[0]
+    assert r["Centro que valida"] == ""

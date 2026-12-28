@@ -15,3 +15,16 @@ def e_sul(regiao) -> bool:
     if str(regiao or "").strip().upper() in SUL_CODIGOS:
         return True
     return str(regiao or "").split("/")[0].strip().upper() in SUL_PREFIXOS
+
+
+# Valida a viagem o responsável pelo local onde ela acaba, seja qual for o TP/RE.
+CENTROS_FIM = {
+    "CO S MARL LISBOA": "CO S MARL", "CPL-S": "CPL-S", "CO PAL": "CO PAL", "CO RIO": "CO RIO",
+    "CO PIN-FORA": "CO PIN", "CO PIN": "CO PIN", "CLD EV": "CLD EV", "CLD ALG": "CLD ALG",
+    "CO ALG": "CO ALG", "CO BENAVENTE": "CO BENAVENTE",
+}
+
+
+def centro_que_valida(local_fim) -> str:
+    """Centro do Sul responsável pelo local de fim; vazio se não for um deles."""
+    return CENTROS_FIM.get(" ".join(str(local_fim or "").upper().split()), "")
