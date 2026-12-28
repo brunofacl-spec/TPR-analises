@@ -1,6 +1,8 @@
 """Definição única de ligações do Sul."""
 from __future__ import annotations
 
+import re
+
 # Parte da região antes da barra: 'OCS/Lisboa' → 'OCS'. Inclui OCS/Lisboa.
 # SCR, SEX, SIB e SBC são os códigos TP/RE da execução.
 SUL_PREFIXOS = {"OCS", "SCR", "SEX", "SIB", "OLX", "SBC", "CO ALG", "CO EV", "CO BEN",
@@ -25,6 +27,19 @@ CENTROS_FIM = {
 }
 
 
+POSTOS_SUL = "Postos do Sul"
+# Postos pelo código postal: 1xxx, 2xxx (menos 22xx a 24xx, do Centro), 7xxx e 8xxx
+_CODIGO_SUL = re.compile(r"(?:CAD )?(?:[178]\d|2[015-9])\d{2}\b")
+_OUTROS_SUL = {
+    "CPL-S2 MARL (PROV.)", "CO OPL LISBOA", "LOGISLINK-ALVERCA", "OCP ALVERCA",
+    "EPA - AEROPORTO LISBOA", "TRC BEJA", "PAT BAIRRO ISAIAS", "COI - FAMÕES", "CL FAMÕES",
+    "PAT SANTARÉM", "PAT AE-ÁREA SERVIÇO BP (SANTARÉM)", "CL BENAVENTE", "CONTISYSTEMS",
+}
+
+
 def centro_que_valida(local_fim) -> str:
-    """Centro do Sul responsável pelo local de fim; vazio se não for um deles."""
-    return CENTROS_FIM.get(" ".join(str(local_fim or "").upper().split()), "")
+    """Centro do Sul onde a viagem acaba, POSTOS_SUL se for um posto, ou vazio."""
+    local = " ".join(str(local_fim or "").upper().split())
+    if local in CENTROS_FIM:
+        return CENTROS_FIM[local]
+    return POSTOS_SUL if local in _OUTROS_SUL or _CODIGO_SUL.match(local) else ""

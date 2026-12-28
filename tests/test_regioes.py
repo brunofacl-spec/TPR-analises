@@ -16,3 +16,13 @@ from src.regioes import e_sul
 ])
 def test_e_sul(regiao, sul):
     assert e_sul(regiao) is sul
+
+
+@pytest.mark.parametrize("local, centro", [
+    ("CO S MARL LISBOA", "CO S MARL"), ("CPL-S ", "CPL-S"), ("7750 MÉRTOLA", "Postos do Sul"),
+    ("CAD 7500 VNS ANDRÉ", "Postos do Sul"), ("OCP ALVERCA", "Postos do Sul"), ("2490 OURÉM", ""),
+    ("2300 TOMAR + 2240 F. ZÊZERE", ""), ("9900 HORTA", ""), ("CO N PERAFITA", ""), (None, ""),
+])
+def test_centro_que_valida(local, centro):
+    from src.regioes import centro_que_valida
+    assert centro_que_valida(local) == centro

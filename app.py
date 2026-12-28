@@ -29,7 +29,7 @@ from src.delays import calculate_cascade, get_initial_delays
 from src.periodicidade import parse_periodicidade as _parse_periodicidade
 from src import drivian as _drivian
 from src import validacao as _validacao
-from src.regioes import e_sul, CENTROS_FIM
+from src.regioes import e_sul, CENTROS_FIM, POSTOS_SUL
 from src.verificacao import (
     anomalias_para_xlsx, ler_horario_centros, verificar_planeamento,
 )
@@ -3207,7 +3207,7 @@ def tab_validacao_automatica():
         return
 
     df = _validacao.por_validar(analise)
-    centros = list(dict.fromkeys(CENTROS_FIM.values()))
+    centros = [*dict.fromkeys(CENTROS_FIM.values()), POSTOS_SUL]
     escolhidos = st.multiselect(
         "Centros que valida (local onde a viagem acaba)", centros, default=centros, key="val_centros",
         help="Quem valida é o responsável pelo local de fim, seja qual for o TP/RE. Vazio mostra tudo.")
